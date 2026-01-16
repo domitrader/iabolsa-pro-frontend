@@ -7,13 +7,14 @@ import MarketSentiment from './components/MarketSentiment';
 import PortfolioManager from './components/PortfolioManager';
 import AdvancedChart from './components/AdvancedChart'; // Import new component
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sun, Moon, Briefcase, TrendingUp } from 'lucide-react';
+import { Sun, Moon, Briefcase } from 'lucide-react';
 import MarketSidebar from './components/MarketSidebar';
 import PortfolioSummary from './components/PortfolioSummary';
-import PercentageCalculator from './components/PercentageCalculator';
 import CompoundInterestCalculator from './components/CompoundInterestCalculator';
+import PercentageCalculator from './components/PercentageCalculator';
 
 const App = () => {
+  // ... (existing code)
   // ... existing state ...
   const [stockData, setStockData] = useState(null);
   const [chartData, setChartData] = useState([]);
@@ -70,6 +71,31 @@ const App = () => {
   }, [portfolios, isDataLoaded]);
 
   const [theme, setTheme] = useState('light');
+  const [currentPrices, setCurrentPrices] = useState({});
+
+  // FETCH GLOBAL PRICES (For all portfolios)
+  const fetchGlobalPrices = async () => {
+    if (!portfolios || portfolios.length === 0) return;
+
+    // Get unique symbols from ALL portfolios
+    const allSymbols = [...new Set(portfolios.flatMap(p => p.holdings.map(h => h.symbol)))];
+    if (allSymbols.length === 0) return;
+
+    try {
+      const data = await getBatchQuotes(allSymbols);
+      if (data && Object.keys(data).length > 0) {
+        setCurrentPrices(data);
+      }
+    } catch (error) {
+      console.error("Error fetching global prices:", error);
+    }
+  };
+
+  useEffect(() => {
+    fetchGlobalPrices();
+    const interval = setInterval(fetchGlobalPrices, 60000);
+    return () => clearInterval(interval);
+  }, [portfolios]);
 
   useEffect(() => {
     const loadSentiment = async () => {
@@ -118,32 +144,26 @@ const App = () => {
         {/* Top Header Bar - Static position to prevent overlap */}
         {/* Top Header Bar - Static position to prevent overlap */}
         {/* Top Header Bar - Static position to prevent overlap */}
-        <div className="w-full flex justify-between items-center p-4 border-b border-gray-200/10 z-50 bg-inherit shadow-sm">
-          {/* Logo a la izquierda */}
-          <div className="flex items-center gap-2 cursor-pointer" onClick={() => setView('DASHBOARD')}>
-            <img src="/aibolsa-final-logo.png" alt="Logo" className="h-12 w-auto drop-shadow-lg hover:scale-105 transition-transform" />
-          </div>
+        <div className="w-full flex flex-wrap justify-end items-center gap-2 p-4 border-b border-gray-200/10 z-50 bg-inherit shadow-sm">
+          <button onClick={() => setView('DASHBOARD')} className={`flex items-center gap-2 px-4 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900 font-bold ${view === 'DASHBOARD' ? 'ring-2 ring-yellow-500 ring-offset-2 ring-offset-black' : ''}`}>
+            <span>Bolsa</span>
+          </button>
 
-          <div className="flex items-center gap-3">
-            <button onClick={() => setView('PORTFOLIO')} className={`flex items-center gap-2 px-6 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900 font-bold tracking-wide ${view === 'PORTFOLIO' ? 'ring-2 ring-yellow-500 ring-offset-2 ring-offset-black' : ''}`}>
-              <Briefcase size={20} className="text-yellow-900" /> <span className="hidden sm:inline">Portafolio</span>
-            </button>
+          <button onClick={() => setView('PORTFOLIO')} className={`flex items-center gap-2 px-4 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900 font-bold ${view === 'PORTFOLIO' ? 'ring-2 ring-yellow-500 ring-offset-2 ring-offset-black' : ''}`}>
+            <Briefcase size={18} /> <span className="hidden sm:inline">Portafolio</span>
+          </button>
 
-            <button onClick={() => setView('PERCENTAGE')} className={`flex items-center gap-2 px-6 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900 font-bold tracking-wide ${view === 'PERCENTAGE' ? 'ring-2 ring-yellow-500 ring-offset-2 ring-offset-black' : ''}`}>
-              <span className="font-bold hidden sm:inline">%</span> <span className="hidden lg:inline">Porcentajes</span>
-            </button>
+          <button onClick={() => setView('COMPOUND_INTEREST')} className={`flex items-center gap-2 px-4 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-blue-600 bg-gradient-to-b from-blue-50 via-blue-200 to-blue-400 text-blue-900 font-bold ${view === 'COMPOUND_INTEREST' ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-black' : ''}`}>
+            <span>Interés</span>
+          </button>
 
-            <button onClick={() => setView('COMPOUND')} className={`flex items-center gap-2 px-6 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900 font-bold tracking-wide ${view === 'COMPOUND' ? 'ring-2 ring-yellow-500 ring-offset-2 ring-offset-black' : ''}`}>
-              <TrendingUp size={20} className="text-yellow-900" /> <span className="hidden sm:inline">Interés Comp.</span>
-            </button>
+          <button onClick={() => setView('PERCENTAGE_CALC')} className={`flex items-center gap-2 px-4 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-red-600 bg-gradient-to-b from-red-50 via-red-200 to-red-400 text-red-900 font-bold ${view === 'PERCENTAGE_CALC' ? 'ring-2 ring-red-500 ring-offset-2 ring-offset-black' : ''}`}>
+            <span>% Calc</span>
+          </button>
 
-            <button onClick={() => { if (view !== 'DASHBOARD') setView('DASHBOARD'); }} className={`flex items-center gap-2 px-6 py-2 rounded-lg shadow-lg transition-all transform hover:scale-105 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900 font-bold tracking-wide ${view === 'DASHBOARD' ? 'ring-2 ring-yellow-500 ring-offset-2 ring-offset-black' : ''}`}>
-              <span className="font-bold">Bolsa</span>
-            </button>
-            <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className={`p-3 rounded-lg shadow-lg transition-all transform hover:scale-110 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900`}>
-              {theme === 'dark' ? <Sun size={24} className="text-yellow-900" /> : <Moon size={24} className="text-yellow-900" />}
-            </button>
-          </div>
+          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className={`p-2 rounded-lg shadow-lg transition-all transform hover:scale-110 active:scale-95 border-2 border-yellow-600 bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-400 text-yellow-900`}>
+            {theme === 'dark' ? <Sun size={20} className="text-yellow-900" /> : <Moon size={20} className="text-yellow-900" />}
+          </button>
         </div>
 
         {view === 'DASHBOARD' && (
@@ -154,12 +174,18 @@ const App = () => {
               <PortfolioSummary
                 portfolios={portfolios}
                 theme={theme}
+                currentPrices={currentPrices}
                 onViewPortfolio={() => setView('PORTFOLIO')}
               />
             </div>
 
             {/* CENTER CONTENT */}
-            <div className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pb-12 pt-6">
+            <div className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pb-12 pt-12 xl:pt-0">
+              <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-6 mt-4">
+                <div className="flex justify-center mb-4">
+                  <img src="/aibolsa-final-logo.png" alt="AIBOLSA Gold Logo" className="h-40 w-auto drop-shadow-2xl hover:scale-105 transition-transform duration-500 rounded-xl" />
+                </div>
+              </motion.div>
 
               {!stockData && <MarketSentiment data={marketSentiment} theme={theme} />}
 
@@ -207,9 +233,9 @@ const App = () => {
           </div>
         )}
 
-        {view === 'PORTFOLIO' && <div className="p-8"><PortfolioManager portfolios={portfolios} onUpdatePortfolios={setPortfolios} onBack={() => setView('DASHBOARD')} theme={theme} /></div>}
-        {view === 'PERCENTAGE' && <div className="p-8"><PercentageCalculator theme={theme} onBack={() => setView('DASHBOARD')} /></div>}
-        {view === 'COMPOUND' && <div className="p-8"><CompoundInterestCalculator theme={theme} onBack={() => setView('DASHBOARD')} /></div>}
+        {view === 'PORTFOLIO' && <div className="p-8"><PortfolioManager portfolios={portfolios} currentPrices={currentPrices} onUpdatePortfolios={setPortfolios} onBack={() => setView('DASHBOARD')} theme={theme} /></div>}
+        {view === 'COMPOUND_INTEREST' && <CompoundInterestCalculator onBack={() => setView('DASHBOARD')} theme={theme} />}
+        {view === 'PERCENTAGE_CALC' && <PercentageCalculator onBack={() => setView('DASHBOARD')} theme={theme} />}
       </div>
     </div>
   );
