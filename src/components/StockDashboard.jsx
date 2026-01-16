@@ -22,10 +22,10 @@ const Card = ({ children, delay = 0, className = "", theme = 'dark' }) => (
 
 const getCurrencySymbol = (currencyCode) => {
     const map = {
-        'USD': '$', 'EUR': '€', 'GBP': '£', 'JPY': '¥', 'CNY': '¥',
-        'INR': '₹', 'RUB': '₽', 'BRL': 'R$', 'MXN': '$'
+        'USD': '€', 'EUR': '€', 'GBP': '£', 'JPY': '¥', 'CNY': '¥',
+        'INR': '₹', 'RUB': '₽', 'BRL': 'R$', 'MXN': '€'
     };
-    return map[currencyCode] || currencyCode || '$';
+    return map[currencyCode] || currencyCode || '€';
 };
 
 const StatCard = ({ title, value, subValue, icon: Icon, isPositive = true, delay, theme = 'dark' }) => (

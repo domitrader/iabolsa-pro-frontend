@@ -60,7 +60,7 @@ const MarketSidebar = ({ theme = 'dark', onSelect }) => {
     const formatPrice = (symbol, price) => {
         if (price === undefined || price === null) return '---';
         if (['^GDAXI', '^IBEX'].includes(symbol)) return price.toLocaleString('de-DE', { maximumFractionDigits: 2 });
-        return `$${price.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+        return `€${price.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
     };
 
     return (

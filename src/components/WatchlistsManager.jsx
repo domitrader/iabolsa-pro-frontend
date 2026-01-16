@@ -234,7 +234,7 @@ const WatchlistsManager = ({ watchlists, onUpdateWatchlists, onSelectSymbol, onB
                                                     <span>{symbol}</span>
                                                     {quotes[symbol] && !quotes[symbol].error && (
                                                         <div className="text-right">
-                                                            <div className={`text-sm ${textClass}`}>${quotes[symbol].price?.toFixed(2)}</div>
+                                                            <div className={`text-sm ${textClass}`}>€{quotes[symbol].price?.toFixed(2)}</div>
                                                             <div className={`text-xs ${quotes[symbol].change >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                                                                 {quotes[symbol].change >= 0 ? '+' : ''}{quotes[symbol].change?.toFixed(2)}%
                                                             </div>

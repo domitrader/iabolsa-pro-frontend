@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Trash2, ArrowLeft, MoreVertical, Wallet, X, RefreshCw, Calendar, DollarSign, PieChart, TrendingUp, TrendingDown } from 'lucide-react';
+import { generatePortfolioPDF, generateGlobalPortfolioPDF } from '../utils/pdfGenerator';
+import { Plus, Trash2, ArrowLeft, MoreVertical, Wallet, X, RefreshCw, Calendar, DollarSign, PieChart, TrendingUp, TrendingDown, Download, FileText, Upload } from 'lucide-react';
 import { getHistoricalPrice, getBatchQuotes, getDividends, searchStocks } from '../api/client';
 import { PieChart as RePieChart, Pie, Cell, Tooltip as ReTooltip, ResponsiveContainer, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 
@@ -17,7 +18,7 @@ const COLORS = {
 
 const PIE_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#0EA5E9'];
 
-const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, onBack, theme = 'dark' }) => {
+const PortfolioManager = ({ portfolios, onUpdatePortfolios, onBack, theme = 'dark' }) => {
     const [selectedPortfolioId, setSelectedPortfolioId] = useState(null);
     const [showCreateForm, setShowCreateForm] = useState(false);
     const [newPortfolioName, setNewPortfolioName] = useState('');
@@ -37,19 +38,41 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
     });
 
     // Live Prices for calculations
-    // Now provided via props: currentPrices
+    const [currentPrices, setCurrentPrices] = useState({});
     const [dividendsData, setDividendsData] = useState({});
 
-    // Fetch Dividends
-    const fetchDividends = async () => {
-        if (!portfolios || portfolios.length === 0) return;
+    // Search State
+    const [searchResults, setSearchResults] = useState([]);
+    const [isSearching, setIsSearching] = useState(false);
+    const [showDebug, setShowDebug] = useState(false); // DEBUG MODE
 
-        // Get unique symbols from ALL portfolios
-        const allSymbols = [...new Set(portfolios.flatMap(p => p.holdings.map(h => h.symbol)))];
-        if (allSymbols.length === 0) return;
+    const selectedPortfolio = portfolios.find(p => p.id === selectedPortfolioId);
 
+    // Fetch Live Prices for the selected portfolio OR all portfolios
+    const fetchLivePrices = async () => {
+        let symbols = [];
+        if (selectedPortfolioId) {
+            if (!selectedPortfolio) return;
+            symbols = [...new Set(selectedPortfolio.holdings.map(h => h.symbol))];
+        } else {
+            // Fetch for ALL portfolios to ensure global stats are correct
+            const allHoldings = portfolios.flatMap(p => p.holdings);
+            symbols = [...new Set(allHoldings.map(h => h.symbol))];
+        }
+
+        if (symbols.length === 0) return;
+
+        const prices = await getBatchQuotes(symbols);
+        console.log("Precios recibidos:", prices);
+
+        if (prices) {
+            // MERGE with previous prices instead of overwriting, to prevent flickering
+            setCurrentPrices(prev => ({ ...prev, ...prices }));
+        }
+
+        // Fetch Dividends
         const divs = {};
-        await Promise.all(allSymbols.map(async (sym) => {
+        await Promise.all(symbols.map(async (sym) => {
             if (!dividendsData[sym]) { // Cache check
                 const data = await getDividends(sym);
                 divs[sym] = data;
@@ -60,16 +83,48 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
         }
     };
 
+    // Helper to fetch prices for a specific portfolio (used for PDF generation from list)
+    const fetchPricesForPortfolio = async (portfolio) => {
+        const symbols = [...new Set(portfolio.holdings.map(h => h.symbol))];
+        if (symbols.length === 0) return {};
+        return await getBatchQuotes(symbols);
+    };
+
+    const handleDownloadPDF = async (e, portfolio) => {
+        e.stopPropagation();
+        // Ensure we have lises prices
+        let pricesToUse = currentPrices;
+        if (portfolio.id !== selectedPortfolioId) {
+            // We might not have prices if not selected
+            pricesToUse = await fetchPricesForPortfolio(portfolio);
+        }
+        try {
+            console.log("Calling generatePortfolioPDF...");
+            generatePortfolioPDF(portfolio, pricesToUse, dividendsData);
+            console.log("PDF generated successfully");
+        } catch (error) {
+            console.error("Error generating PDF:", error);
+            alert("Error al generar el PDF: " + error.message);
+        }
+    };
+
+    const handleDownloadGlobalPDF = async (e) => {
+        e.stopPropagation();
+        try {
+            console.log("Generating Global Report...");
+            generateGlobalPortfolioPDF(portfolios, currentPrices, dividendsData);
+        } catch (error) {
+            console.error("Error generating Global PDF:", error);
+            alert("Error al generar el Informe Global: " + error.message);
+        }
+    };
+
+    // Effect to fetch prices on mount and interval
     useEffect(() => {
-        fetchDividends();
-    }, [portfolios]); // Re-fetch dividends on portfolio changes
-
-    // Search State
-    const [searchResults, setSearchResults] = useState([]);
-    const [isSearching, setIsSearching] = useState(false);
-    const [showDebug, setShowDebug] = useState(false); // DEBUG MODE
-
-    const selectedPortfolio = portfolios.find(p => p.id === selectedPortfolioId);
+        fetchLivePrices();
+        const interval = setInterval(fetchLivePrices, 60000);
+        return () => clearInterval(interval);
+    }, [selectedPortfolioId, portfolios]); // Re-fetch on portfolio selection or list change
 
     // -- Handlers --
 
@@ -187,6 +242,41 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
         }
     };
 
+    // Backup Functions
+    const handleExportPortfolios = () => {
+        const dataStr = JSON.stringify(portfolios, null, 2);
+        const blob = new Blob([dataStr], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.download = `bolsaia_backup_${new Date().toISOString().split('T')[0]}.json`;
+        link.href = url;
+        link.click();
+    };
+
+    const handleImportPortfolios = (event) => {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const json = JSON.parse(e.target.result);
+                if (Array.isArray(json)) {
+                    if (window.confirm('⚠️ ATENCIÓN: Esto BORRARÁ tus portafolios actuales y los reemplazará por los del archivo. ¿Continuar?')) {
+                        onUpdatePortfolios(json);
+                        alert('✅ Copia de seguridad restaurada con éxito.');
+                    }
+                } else {
+                    alert('❌ El archivo no es válido (debe ser una lista de portafolios).');
+                }
+            } catch (err) {
+                console.error(err);
+                alert('❌ Error al leer el archivo. Asegúrate de que es un JSON válido.');
+            }
+        };
+        reader.readAsText(file);
+    };
+
     // State for editing
     const [editingHoldingId, setEditingHoldingId] = useState(null);
 
@@ -292,21 +382,15 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
     const getPortfolioStats = (portfolio) => {
         let totalInvested = 0;
         let totalCurrent = 0;
-        let totalPrevClose = 0;
         let totalDividends = 0;
 
         portfolio.holdings.forEach(h => {
             const invested = (h.shares * h.price) + h.fees;
             totalInvested += invested;
 
-            const priceInfo = currentPrices[h.symbol] || { price: h.price, change: 0 };
-            const currentPrice = priceInfo.price || h.price;
+            const currentPrice = currentPrices[h.symbol]?.price || h.price; // Fallback to buy price if no live data
             const currentVal = h.shares * currentPrice;
             totalCurrent += currentVal;
-
-            const changePercent = priceInfo.change || 0;
-            const prevClose = currentPrice / (1 + (changePercent / 100));
-            totalPrevClose += (h.shares * prevClose);
 
             totalDividends += calculateAccumulatedDividends(h);
         });
@@ -317,14 +401,9 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
         const totalReturn = totalGain + totalDividends;
         const totalReturnPercent = totalInvested > 0 ? (totalReturn / totalInvested) * 100 : 0;
 
-        const dailyChange = totalCurrent - totalPrevClose;
-        const dailyChangePercent = totalPrevClose > 0 ? (dailyChange / totalPrevClose) * 100 : 0;
+        const totalDividendsPercent = totalInvested > 0 ? (totalDividends / totalInvested) * 100 : 0;
 
-        return {
-            totalInvested, totalCurrent, totalGain, totalGainPercent,
-            totalDividends, totalReturn, totalReturnPercent,
-            dailyChange, dailyChangePercent
-        };
+        return { totalInvested, totalCurrent, totalGain, totalGainPercent, totalDividends, totalDividendsPercent, totalReturn, totalReturnPercent };
     };
 
     const getPieData = (portfolio) => {
@@ -349,12 +428,23 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
         return totalPerShare * holding.shares;
     };
 
+    // Global Stats Calculation
+    const globalStats = portfolios.reduce((acc, portfolio) => {
+        const stats = getPortfolioStats(portfolio);
+        acc.totalCurrent += stats.totalCurrent;
+        acc.totalInvested += stats.totalInvested;
+        return acc;
+    }, { totalCurrent: 0, totalInvested: 0 });
+
+    const globalGain = globalStats.totalCurrent - globalStats.totalInvested;
+    const globalGainPercent = globalStats.totalInvested > 0 ? (globalGain / globalStats.totalInvested) * 100 : 0;
+
     return (
         <div className="w-full max-w-7xl mx-auto px-4 pb-12">
             {/* Header */}
             <div className="flex items-center justify-between mb-8">
                 <button
-                    onClick={onBack}
+                    onClick={() => selectedPortfolioId ? setSelectedPortfolioId(null) : onBack()}
                     className={`flex items-center gap-2 px-4 py-2 rounded-xl transition-all ${theme === 'dark' ? 'hover:bg-white/10 text-gray-300' : 'hover:bg-gray-100 text-gray-600'}`}
                 >
                     <ArrowLeft size={20} />
@@ -362,15 +452,56 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                 </button>
                 <div onClick={() => setShowDebug(!showDebug)} className="cursor-pointer">
                     <h2 className={`text-3xl font-bold ${textClass}`}>Portafolios</h2>
+                    {!selectedPortfolioId && (
+                        <div className="flex items-center gap-3 mt-1">
+                            <span className={`text-sm ${subTextClass}`}>
+                                Total: <span className="font-bold text-lg">€{globalStats.totalCurrent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            </span>
+                            <span className={`text-sm font-bold flex items-center ${globalGain >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                {globalGain >= 0 ? '+' : ''}€{globalGain.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                <span className="ml-1 text-xs opacity-80">({globalGainPercent.toFixed(2)}%)</span>
+                            </span>
+                        </div>
+                    )}
                 </div>
                 {!selectedPortfolioId && (
-                    <button
-                        onClick={() => setShowCreateForm(true)}
-                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-all shadow-lg shadow-blue-500/20"
-                    >
-                        <Plus size={20} />
-                        <span className="hidden sm:inline">Nuevo Portafolio</span>
-                    </button>
+                    <div className="flex gap-3">
+                        <button
+                            onClick={handleDownloadGlobalPDF}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-xl transition-all border ${theme === 'dark' ? 'border-white/10 hover:bg-white/10 text-blue-400' : 'border-gray-200 hover:bg-gray-100 text-blue-600'}`}
+                            title="Descargar Informe Global de Todos los Portafolios"
+                        >
+                            <FileText size={20} />
+                            <span className="hidden sm:inline">Informe Global</span>
+                        </button>
+                        <button
+                            onClick={() => setShowCreateForm(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-all shadow-lg shadow-blue-500/20"
+                        >
+                            <Plus size={20} />
+                            <span className="hidden sm:inline">Nuevo Portafolio</span>
+                        </button>
+
+                        {/* Backup Controls */}
+                        <div className="flex gap-2 border-l border-gray-500/20 pl-3">
+                            <button
+                                onClick={handleExportPortfolios}
+                                className={`p-2 rounded-xl transition-all border ${theme === 'dark' ? 'border-white/10 hover:bg-white/10 text-green-400' : 'border-gray-200 hover:bg-gray-100 text-green-600'}`}
+                                title="Exportar Copia de Seguridad"
+                            >
+                                <Download size={20} />
+                            </button>
+                            <label className={`cursor-pointer p-2 rounded-xl transition-all border ${theme === 'dark' ? 'border-white/10 hover:bg-white/10 text-yellow-400' : 'border-gray-200 hover:bg-gray-100 text-yellow-600'}`} title="Importar Copia de Seguridad">
+                                <Upload size={20} />
+                                <input
+                                    type="file"
+                                    accept=".json"
+                                    className="hidden"
+                                    onChange={handleImportPortfolios}
+                                />
+                            </label>
+                        </div>
+                    </div>
                 )}
             </div>
 
@@ -430,7 +561,7 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                     // Portfolio List
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                         {portfolios.map((portfolio) => {
-                            const { totalCurrent, totalGain, totalGainPercent } = getPortfolioStats(portfolio);
+                            const { totalCurrent, totalGain, totalGainPercent, totalDividends, totalReturn, totalReturnPercent } = getPortfolioStats(portfolio);
                             return (
                                 <motion.div
                                     key={portfolio.id}
@@ -445,36 +576,54 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                             <div className="p-3 rounded-xl bg-gradient-to-br from-blue-500/20 to-purple-500/20">
                                                 <Wallet className="text-blue-400" size={24} />
                                             </div>
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); handleDeletePortfolio(portfolio.id); }}
-                                                className="p-2 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-red-500/20 text-gray-500 hover:text-red-400 transition-all"
-                                            >
-                                                <Trash2 size={18} />
-                                            </button>
+                                            <div className="flex gap-2">
+                                                <button
+                                                    onClick={(e) => handleDownloadPDF(e, portfolio)}
+                                                    className="p-2 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-blue-500/20 text-gray-500 hover:text-blue-400 transition-all"
+                                                    title="Descargar PDF"
+                                                >
+                                                    <Download size={18} />
+                                                </button>
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); handleDeletePortfolio(portfolio.id); }}
+                                                    className="p-2 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-red-500/20 text-gray-500 hover:text-red-400 transition-all"
+                                                >
+                                                    <Trash2 size={18} />
+                                                </button>
+                                            </div>
                                         </div>
                                         <h3 className={`text-xl font-bold mb-1 ${textClass}`}>{portfolio.name}</h3>
                                         <p className={`text-sm ${subTextClass} mb-4`}>{portfolio.holdings.length} operaciones</p>
 
                                         <div className="pt-4 border-t border-dashed border-gray-500/20">
-                                            <div className="flex justify-between items-end mb-2">
-                                                <div>
-                                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-wider mb-0.5`}>Valor Actual</p>
-                                                    <h4 className={`text-2xl font-bold ${textClass}`}>{totalCurrent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</h4>
-                                                </div>
-                                                <div className={`text-right ${getPortfolioStats(portfolio).dailyChange >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-wider mb-0.5`}>Hoy</p>
-                                                    <p className="text-sm font-bold">
-                                                        {getPortfolioStats(portfolio).dailyChange >= 0 ? '+' : ''}{getPortfolioStats(portfolio).dailyChange.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
-                                                    </p>
+                                            <p className={`text-xs ${subTextClass} uppercase tracking-wider mb-1`}>Valor Actual</p>
+                                            <h4 className={`text-2xl font-bold ${textClass}`}>€{totalCurrent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h4>
+
+                                            {/* Retorno Total (Entera) */}
+                                            <div className="mt-3 mb-3">
+                                                <p className={`text-[10px] ${subTextClass} uppercase tracking-wider mb-0.5`}>Retorno Total</p>
+                                                <div className={`flex items-center text-lg font-bold ${totalReturn >= 0 ? 'text-purple-500' : 'text-red-500'}`}>
+                                                    {totalReturn >= 0 ? <TrendingUp size={20} className="mr-1" /> : <TrendingDown size={20} className="mr-1" />}
+                                                    <span>
+                                                        {totalReturn >= 0 ? '+' : ''}{totalReturn.toLocaleString()} ({totalReturnPercent.toFixed(2)}%)
+                                                    </span>
                                                 </div>
                                             </div>
 
-                                            <div className={`flex items-center mt-2 text-xs py-1 px-2 rounded ${totalGain >= 0 ? 'bg-green-400/10 text-green-400' : 'bg-red-400/10 text-red-400'}`}>
-                                                {totalGain >= 0 ? <TrendingUp size={14} className="mr-1" /> : <TrendingDown size={14} className="mr-1" />}
-                                                <span className="font-medium mr-1 uppercase text-[10px]">Total:</span>
-                                                <span className="font-bold">
-                                                    {totalGain >= 0 ? '+' : ''}{totalGain.toLocaleString(undefined, { maximumFractionDigits: 0 })}€ ({totalGainPercent.toFixed(2)}%)
-                                                </span>
+                                            {/* Desglose: Plusvalía y Dividendos */}
+                                            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-500/10">
+                                                <div>
+                                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-wider mb-0.5`}>Plusvalía</p>
+                                                    <div className={`text-xs font-medium ${totalGain >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                                        {totalGain >= 0 ? '+' : ''}{totalGain.toLocaleString()}
+                                                    </div>
+                                                </div>
+                                                <div>
+                                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-wider mb-0.5`}>Dividendos</p>
+                                                    <div className={`text-xs font-medium text-yellow-400`}>
+                                                        +{totalDividends.toLocaleString()}
+                                                    </div>
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
@@ -494,39 +643,68 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                 >
                                     <ArrowLeft size={14} /> Volver a lista
                                 </button>
-                                <h2 className={`text-3xl font-bold ${textClass}`}>{selectedPortfolio.name}</h2>
+                                <div className="flex items-center gap-3">
+                                    <h2 className={`text-3xl font-bold ${textClass}`}>{selectedPortfolio.name}</h2>
+                                    <button
+                                        onClick={(e) => handleDownloadPDF(e, selectedPortfolio)}
+                                        className="p-2 bg-blue-500/20 text-blue-400 rounded-lg hover:bg-blue-500/30 transition-colors"
+                                        title="Descargar Informe PDF"
+                                    >
+                                        <Download size={20} />
+                                    </button>
+                                </div>
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-5 gap-8 text-center bg-transparent">
-                                <div>
-                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-widest mb-1`}>Contribuciones</p>
-                                    <p className={`text-lg font-semibold ${textClass}`}>{getPortfolioStats(selectedPortfolio).totalInvested.toLocaleString(undefined, { maximumFractionDigits: 0 })}€</p>
-                                </div>
-                                <div>
-                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-widest mb-1`}>Valor Mercado</p>
-                                    <p className={`text-xl font-bold text-blue-400`}>{getPortfolioStats(selectedPortfolio).totalCurrent.toLocaleString(undefined, { maximumFractionDigits: 0 })}€</p>
-                                </div>
-                                <div>
-                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-widest mb-1`}>Variación Hoy</p>
-                                    <p className={`text-lg font-bold ${getPortfolioStats(selectedPortfolio).dailyChange >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                                        {getPortfolioStats(selectedPortfolio).dailyChange >= 0 ? '+' : ''}
-                                        {getPortfolioStats(selectedPortfolio).dailyChange.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
-                                        <span className="text-xs ml-1 opacity-80">({getPortfolioStats(selectedPortfolio).dailyChangePercent.toFixed(2)}%)</span>
-                                    </p>
-                                </div>
-                                <div>
-                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-widest text-yellow-500 mb-1`}>Dividendos</p>
-                                    <p className={`text-lg font-bold text-yellow-500`}>
-                                        +{getPortfolioStats(selectedPortfolio).totalDividends.toLocaleString(undefined, { maximumFractionDigits: 0 })}€
-                                    </p>
-                                </div>
-                                <div>
-                                    <p className={`text-[10px] ${subTextClass} uppercase tracking-widest text-purple-400 mb-1`}>Retorno Total</p>
-                                    <p className={`text-xl font-bold ${getPortfolioStats(selectedPortfolio).totalReturn >= 0 ? 'text-purple-400' : 'text-red-400'}`}>
-                                        {getPortfolioStats(selectedPortfolio).totalReturn >= 0 ? '+' : ''}
-                                        {getPortfolioStats(selectedPortfolio).totalReturn.toLocaleString(undefined, { maximumFractionDigits: 0 })}€
-                                        <span className="text-xs ml-1 opacity-80">({getPortfolioStats(selectedPortfolio).totalReturnPercent.toFixed(2)}%)</span>
-                                    </p>
-                                </div>
+                                {(() => {
+                                    const stats = getPortfolioStats(selectedPortfolio);
+                                    return (
+                                        <>
+                                            <div>
+                                                <p className={`text-xs ${subTextClass} uppercase tracking-widest`}>Contribuciones</p>
+                                                <p className={`text-lg font-semibold ${textClass}`}>€{stats.totalInvested.toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
+                                            </div>
+                                            <div>
+                                                <p className={`text-xs ${subTextClass} uppercase tracking-widest`}>Valor de Mercado</p>
+                                                <p className={`text-xl font-bold text-blue-500`}>€{stats.totalCurrent.toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
+                                            </div>
+                                            <div>
+                                                <p className={`text-xs ${subTextClass} uppercase tracking-widest`}>Retorno en Precio</p>
+                                                <div className="flex flex-col items-center">
+                                                    <p className={`text-lg font-bold ${stats.totalGain >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                                        {stats.totalGain >= 0 ? '+' : ''}
+                                                        {stats.totalGain.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                                                    </p>
+                                                    <p className={`text-xs ${stats.totalGain >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                                        {stats.totalGainPercent.toFixed(2)}%
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <p className={`text-xs ${subTextClass} uppercase tracking-widest text-yellow-400`}>Dividendos Recibidos</p>
+                                                <div className="flex flex-col items-center">
+                                                    <p className={`text-lg font-bold text-yellow-400`}>
+                                                        +€{stats.totalDividends.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                                                    </p>
+                                                    <p className="text-xs text-yellow-400">
+                                                        {stats.totalDividendsPercent.toFixed(2)}%
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <p className={`text-xs ${subTextClass} uppercase tracking-widest text-purple-500`}>Retorno Total</p>
+                                                <div className="flex flex-col items-center">
+                                                    <p className={`text-xl font-bold ${stats.totalReturn >= 0 ? 'text-purple-500' : 'text-red-500'}`}>
+                                                        {stats.totalReturn >= 0 ? '+' : ''}
+                                                        {stats.totalReturn.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                                                    </p>
+                                                    <p className={`text-xs ${stats.totalReturn >= 0 ? 'text-purple-500' : 'text-red-500'}`}>
+                                                        {stats.totalReturnPercent.toFixed(2)}%
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </>
+                                    );
+                                })()}
                             </div>
                         </div>
 
@@ -684,9 +862,9 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                                 <th className={`${tableHeaderClass} text-right`}>Precio C.</th>
                                                 <th className={`${tableHeaderClass} text-right`}>Actual</th>
                                                 <th className={`${tableHeaderClass} text-right`}>Valor (€)</th>
-                                                <th className={`${tableHeaderClass} text-right text-yellow-500`}>Div. (€)</th>
+                                                <th className={`${tableHeaderClass} text-right text-yellow-600`}>Div. (€)</th>
                                                 <th className={`${tableHeaderClass} text-right`}>G/P (Cap.)</th>
-                                                <th className={`${tableHeaderClass} text-right text-purple-400`}>Total G/P</th>
+                                                <th className={`${tableHeaderClass} text-right text-purple-600`}>Total G/P</th>
                                                 <th className={tableHeaderClass}></th>
                                             </tr>
                                         </thead>
@@ -716,19 +894,19 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                                         </td>
                                                         <td className={tdClass}>{holding.date}</td>
                                                         <td className={`${tdClass} text-right`}>{holding.shares}</td>
-                                                        <td className={`${tdClass} text-right text-gray-400`}>{holding.price.toFixed(2)}€</td>
-                                                        <td className={`${tdClass} text-right font-medium`}>{currentP.toFixed(2)}€</td>
-                                                        <td className={`${tdClass} text-right font-bold`}>{currentVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</td>
+                                                        <td className={`${tdClass} text-right text-gray-400`}>€{holding.price.toFixed(2)}</td>
+                                                        <td className={`${tdClass} text-right font-medium`}>€{currentP.toFixed(2)}</td>
+                                                        <td className={`${tdClass} text-right font-bold`}>€{currentVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                                         <td className={`${tdClass} text-right`}>
-                                                            <div className="text-yellow-500 font-medium">
-                                                                +{divAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                                            <div className="text-yellow-400 font-medium">
+                                                                +€{divAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                             </div>
-                                                            <div className="text-xs text-yellow-500/70">
+                                                            <div className="text-xs text-yellow-400/70">
                                                                 {divYield.toFixed(2)}%
                                                             </div>
                                                         </td>
                                                         <td className={`${tdClass} text-right`}>
-                                                            <div className={gain >= 0 ? 'text-green-400' : 'text-red-400'}>
+                                                            <div className={gain >= 0 ? 'text-green-500' : 'text-red-500'}>
                                                                 {gain >= 0 ? '+' : ''}{gain.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                             </div>
                                                             <div className={`text-xs ${gain >= 0 ? 'text-green-500/70' : 'text-red-500/70'}`}>
@@ -736,7 +914,7 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                                             </div>
                                                         </td>
                                                         <td className={`${tdClass} text-right`}>
-                                                            <div className={`font-bold ${totalReturn >= 0 ? 'text-purple-400' : 'text-red-400'}`}>
+                                                            <div className={`font-bold ${totalReturn >= 0 ? 'text-purple-500' : 'text-red-500'}`}>
                                                                 {totalReturn >= 0 ? '+' : ''}{totalReturn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                             </div>
                                                             <div className={`text-xs ${totalReturn >= 0 ? 'text-purple-500/70' : 'text-red-500/70'}`}>
@@ -788,13 +966,32 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                                     outerRadius={80}
                                                     paddingAngle={5}
                                                     dataKey="value"
+                                                    label={({ cx, cy, midAngle, innerRadius, outerRadius, percent, index, name }) => {
+                                                        const RADIAN = Math.PI / 180;
+                                                        const radius = outerRadius * 1.25;
+                                                        const x = cx + radius * Math.cos(-midAngle * RADIAN);
+                                                        const y = cy + radius * Math.sin(-midAngle * RADIAN);
+
+                                                        return (
+                                                            <text
+                                                                x={x}
+                                                                y={y}
+                                                                fill={theme === 'dark' ? '#fff' : '#333'}
+                                                                textAnchor={x > cx ? 'start' : 'end'}
+                                                                dominantBaseline="central"
+                                                                className="text-xs font-bold"
+                                                            >
+                                                                {`${name} ${(percent * 100).toFixed(0)}%`}
+                                                            </text>
+                                                        );
+                                                    }}
                                                 >
                                                     {getPieData(selectedPortfolio).map((entry, index) => (
                                                         <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
                                                     ))}
                                                 </Pie>
                                                 <ReTooltip
-                                                    formatter={(value) => `${value.toLocaleString()}€`}
+                                                    formatter={(value) => `€${value.toLocaleString()}`}
                                                     contentStyle={{
                                                         backgroundColor: theme === 'dark' ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.9)',
                                                         border: theme === 'dark' ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(0,0,0,0.1)',
@@ -914,7 +1111,7 @@ const PortfolioManager = ({ portfolios, currentPrices = {}, onUpdatePortfolios, 
                                                         borderRadius: '8px',
                                                         color: theme === 'dark' ? '#fff' : '#111'
                                                     }}
-                                                    formatter={(value) => `${value.toFixed(2)}€`}
+                                                    formatter={(value) => `$${value.toFixed(2)}`}
                                                 />
                                                 <Bar dataKey="amount" name="Dividendos Estimados" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
                                             </BarChart>
